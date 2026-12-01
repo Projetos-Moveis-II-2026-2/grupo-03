@@ -1,4 +1,4 @@
-package com.example.projeto_com_api
+package br.edu.focodeck.app
 
 import io.flutter.embedding.android.FlutterActivity
 
