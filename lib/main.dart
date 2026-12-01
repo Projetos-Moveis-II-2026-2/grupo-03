@@ -43,9 +43,10 @@ Future<void> main() async {
   }
   final flashcardRepo = FlashcardRepository(prefs: prefs);
   final questaoRepo = QuestaoRepository(prefs: prefs);
-  // Persistência local do progresso. Na Etapa 3, trocar por uma
-  // implementação remota de ProgressoRepository (Supabase).
-  final progressoRepo = ProgressoRepositoryLocal(prefs: prefs);
+  // Progresso no aparelho (offline) sincronizado com progresso_srs_usuario.
+  final progressoRepo = ProgressoRepositorySupabase(
+    local: ProgressoRepositoryLocal(prefs: prefs),
+  );
   runApp(
     MyApp(
       sessao: SessaoUsuario.instance,

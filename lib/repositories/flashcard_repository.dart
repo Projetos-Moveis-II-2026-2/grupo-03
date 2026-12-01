@@ -5,6 +5,7 @@ import '../models/card_ingles.dart';
 import '../models/srs_interval.dart';
 import '../services/conteudo_api.dart';
 import '../services/gerador_conteudo_service.dart';
+import '../services/sincronizacao_progresso.dart';
 
 /// Repositório REST dos flashcards e persistência local dos intervalos SRS.
 class FlashcardRepository extends ChangeNotifier {
@@ -30,6 +31,7 @@ class FlashcardRepository extends ChangeNotifier {
   static const String _prefsGeradosKey = 'focodeck_cards_gerados';
   final List<CardIngles> _gerados = [];
   String _usuarioId = '';
+  late final SincronizacaoProgresso _sync;
 
   String get _chaveIntervalos =>
       _usuarioId.isEmpty ? _prefsKey : '${_prefsKey}_$_usuarioId';
@@ -39,6 +41,7 @@ class FlashcardRepository extends ChangeNotifier {
   FlashcardRepository({SharedPreferences? prefs, ConteudoApi? api})
     : _prefs = prefs,
       _api = api ?? ConteudoApi() {
+    _sync = SincronizacaoProgresso(_api);
     // Inicializa o intervalo padrão para cada cartão
     for (var card in _cards) {
       _intervals[card.id] = SrsInterval();
@@ -60,6 +63,7 @@ class FlashcardRepository extends ChangeNotifier {
     _carregarDoPrefs();
     _carregarGeradosDoPrefs();
     notifyListeners();
+    sincronizar();
   }
 
   void _carregarGeradosDoPrefs() {
@@ -139,6 +143,30 @@ class FlashcardRepository extends ChangeNotifier {
     return request.whenComplete(() => _carregamento = null);
   }
 
+  /// Mescla os intervalos com `progresso_srs_usuario` (vence a revisão
+  /// mais recente) e envia ao Supabase o que só existe no aparelho.
+  Future<void> sincronizar() async {
+    final usuario = _usuarioId;
+    final remoto = await _sync.baixarIntervalos(
+      usuario,
+      SincronizacaoProgresso.tipoFlashcard,
+    );
+    if (remoto == null || usuario != _usuarioId) return;
+    final mescla = SincronizacaoProgresso.mesclarIntervalos(_intervals, remoto);
+    if (mescla.aplicar.isNotEmpty) {
+      _intervals.addAll(mescla.aplicar);
+      _salvarNoPrefs();
+      notifyListeners();
+    }
+    if (mescla.enviar.isNotEmpty) {
+      await _sync.enviarIntervalos(
+        usuario,
+        SincronizacaoProgresso.tipoFlashcard,
+        mescla.enviar,
+      );
+    }
+  }
+
   void _carregarDoPrefs() {
     if (_prefs == null) return;
     final jsonStr = _prefs.getString(_chaveIntervalos);
@@ -184,6 +212,9 @@ class FlashcardRepository extends ChangeNotifier {
     _intervals[cardId] = intervalo;
     _salvarNoPrefs();
     notifyListeners();
+    _sync.enviarIntervalos(_usuarioId, SincronizacaoProgresso.tipoFlashcard, {
+      cardId: intervalo,
+    });
   }
 
   /// Quantidade de cartões com revisão vencida (disponíveis agora).

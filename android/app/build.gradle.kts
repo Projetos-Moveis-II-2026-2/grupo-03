@@ -15,7 +15,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.example.projeto_com_api"
+    namespace = "br.edu.focodeck.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -29,7 +29,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "br.edu.focodeck.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -52,13 +51,26 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
+            // Sem key.properties, usa a chave de debug só para `flutter run
+            // --release` / APK de teste. O .aab exige a chave de upload (abaixo).
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
             }
+        }
+    }
+}
+
+// Impede publicar um .aab assinado com a chave de debug (a Play Store recusa).
+tasks.matching { it.name == "bundleRelease" }.configureEach {
+    doFirst {
+        if (!keystorePropertiesFile.exists()) {
+            throw GradleException(
+                "android/key.properties não encontrado: o .aab de publicação " +
+                    "precisa ser assinado com a chave de upload. " +
+                    "Veja documentacao/fix-improve/improve-04-release-android-aab.md"
+            )
         }
     }
 }

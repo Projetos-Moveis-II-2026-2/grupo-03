@@ -4,6 +4,7 @@ import '../models/questao_simulado.dart';
 import '../models/srs_interval.dart';
 import '../services/conteudo_api.dart';
 import '../services/gerador_conteudo_service.dart';
+import '../services/sincronizacao_progresso.dart';
 
 /// Repositório REST das questões e persistência local dos intervalos SRS.
 class QuestaoRepository {
@@ -30,6 +31,7 @@ class QuestaoRepository {
   static const String _prefsGeradasKey = 'focodeck_questoes_geradas';
   final List<QuestaoSimulado> _geradas = [];
   String _usuarioId = '';
+  late final SincronizacaoProgresso _sync;
 
   String get _chaveIntervalos =>
       _usuarioId.isEmpty ? _prefsKey : '${_prefsKey}_$_usuarioId';
@@ -39,6 +41,7 @@ class QuestaoRepository {
   QuestaoRepository({SharedPreferences? prefs, ConteudoApi? api})
     : _prefs = prefs,
       _api = api ?? ConteudoApi() {
+    _sync = SincronizacaoProgresso(_api);
     // Inicializa o intervalo padrão para cada questão.
     for (var q in _questoes) {
       _intervals[q.id] = SrsInterval();
@@ -59,6 +62,7 @@ class QuestaoRepository {
     }
     _carregarDoPrefs();
     _carregarGeradasDoPrefs();
+    sincronizar();
   }
 
   void _carregarGeradasDoPrefs() {
@@ -127,6 +131,29 @@ class QuestaoRepository {
     return request.whenComplete(() => _carregamento = null);
   }
 
+  /// Mescla os intervalos com `progresso_srs_usuario` (vence a revisão
+  /// mais recente) e envia ao Supabase o que só existe no aparelho.
+  Future<void> sincronizar() async {
+    final usuario = _usuarioId;
+    final remoto = await _sync.baixarIntervalos(
+      usuario,
+      SincronizacaoProgresso.tipoQuestao,
+    );
+    if (remoto == null || usuario != _usuarioId) return;
+    final mescla = SincronizacaoProgresso.mesclarIntervalos(_intervals, remoto);
+    if (mescla.aplicar.isNotEmpty) {
+      _intervals.addAll(mescla.aplicar);
+      _salvarNoPrefs();
+    }
+    if (mescla.enviar.isNotEmpty) {
+      await _sync.enviarIntervalos(
+        usuario,
+        SincronizacaoProgresso.tipoQuestao,
+        mescla.enviar,
+      );
+    }
+  }
+
   void _carregarDoPrefs() {
     if (_prefs == null) return;
     final jsonStr = _prefs.getString(_chaveIntervalos);
@@ -169,6 +196,9 @@ class QuestaoRepository {
   void saveInterval(String questaoId, SrsInterval intervalo) {
     _intervals[questaoId] = intervalo;
     _salvarNoPrefs();
+    _sync.enviarIntervalos(_usuarioId, SincronizacaoProgresso.tipoQuestao, {
+      questaoId: intervalo,
+    });
   }
 
   /// Busca um bloco de questões para a próxima sessão de revisão.

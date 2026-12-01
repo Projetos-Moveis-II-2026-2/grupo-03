@@ -7,8 +7,8 @@
 - Os dados embarcados continuam como fallback offline. O conteúdo remoto válido fica em cache em memória durante a sessão; falhas e respostas vazias não apagam esse cache.
 - Cada repositório compartilha uma requisição em andamento, inclusive quando uma atualização explícita é solicitada. `carregar(atualizar: true)` força nova consulta quando não há requisição em andamento.
 - As telas mostram carregamento inicial, mantêm o conteúdo disponível enquanto atualizam, exibem erro quando não há conteúdo e oferecem “Tentar novamente”. O retry chama o repositório com `atualizar: true`.
-- Os intervalos SRS dos flashcards e das questões permanecem em `SharedPreferences`. O progresso geral de estudo também permanece local, serializado por `ProgressoRepositoryLocal`.
-- Os intervalos SRS locais usam atualmente chaves gerais por tipo de conteúdo, não uma chave por conta; portanto, em um dispositivo compartilhado, contas diferentes compartilham esses intervalos até que o armazenamento seja migrado para escopo por UUID.
+- Os intervalos SRS e o progresso geral ficam em `SharedPreferences` como cache offline e são sincronizados com `progresso_srs_usuario` (ver abaixo).
+- Os intervalos SRS e os decks gerados são salvos localmente por conta (chave com o UUID do usuário).
 
 ## Integração Supabase e autenticação
 
@@ -16,20 +16,25 @@
 
 Execute o app fornecendo os valores do projeto por `--dart-define=SUPABASE_URL=...` e `--dart-define=SUPABASE_PUBLISHABLE_KEY=...`. São os dados públicos de conexão do projeto; não inclua `service_role`, senhas ou tokens em código, documentação ou logs.
 
-## Sincronização SRS remota pendente
+## Sincronização remota (concluída em 01/12/2026)
 
-Não foi implementada gravação ou leitura de `progresso_srs_usuario`: o repositório disponível só cita o nome da tabela e descreve os dados em termos gerais. Não há no workspace SQL/migração do schema, tipos de colunas, relacionamentos, constraint única, políticas RLS nem permissões efetivas para verificar. A autenticação real já existe; `SessaoUsuario.id` vem do UUID do usuário em `Supabase.instance.client.auth.currentSession`, e o cliente Supabase mantém o JWT de acesso.
+Esquema usado (`progresso_srs_usuario`): PK `(usuario_id, tipo_item, item_id)`, FK `usuario_id → auth.users` com `ON DELETE CASCADE`, `tipo_item ∈ {flashcard, questao, geral}` e RLS de leitura, inserção, atualização e exclusão restrita a `auth.uid() = usuario_id`.
 
-Antes de sincronizar, o backend precisa fornecer/verificar:
+| `tipo_item` | `item_id` | Conteúdo |
+|---|---|---|
+| `flashcard` / `questao` | id do cartão ou questão (inclui decks gerados) | `repetition`, `ease_factor`, `interval_days`, `next_review`; `dados_progresso.ultimaRevisao` |
+| `geral` | `geral` | `ProgressoEstudo.toJson()` inteiro em `dados_progresso` (ofensiva, minutos, conquistas, erros por palavra...) |
 
-1. O DDL vigente de `progresso_srs_usuario`, com colunas, tipos, chaves estrangeiras e semântica para flashcard versus questão.
-2. Uma constraint única adequada ao usuário e ao identificador estável do item (incluindo tipo de item, se a tabela guardar ambos), necessária para upsert.
-3. RLS habilitada e políticas de leitura, inserção e atualização que restrinjam cada linha ao UUID autenticado (`auth.uid()`), além das permissões correspondentes.
-4. Confirmação de que IDs de flashcards e questões são estáveis e correspondem às chaves usadas pelo schema.
-5. A regra de resolução de conflitos para não substituir uma revisão mais recente por uma cópia offline antiga.
+Funcionamento (`lib/services/sincronizacao_progresso.dart`):
 
-Depois dessas confirmações, a sincronização deve manter SharedPreferences como cache offline, usar somente o usuário autenticado e tratar falhas de rede, autenticação e autorização sem apagar o progresso local. Até lá, SRS segue apenas local; a sessão Supabase existente não torna seguro inferir colunas ou políticas.
+- **Offline primeiro:** telas leem e gravam o `SharedPreferences`; o envio ao Supabase acontece em seguida, via upsert (`on_conflict=usuario_id,tipo_item,item_id`).
+- **Ao entrar na conta** (login ou app aberto com sessão salva): baixa as linhas do usuário, aplica as que são mais recentes e envia as que só existem ou são mais novas no aparelho.
+- **Conflitos:** vence a revisão mais recente de cada item (`ultimaRevisao`). No progresso geral vence o `atualizadoEm` mais recente; conquistas e expressões são unidas e a maior ofensiva é o máximo das duas.
+- **Falhas** de rede, sessão ou permissão não apagam nada local: o envio fica pendente e é repetido no próximo salvamento ou na próxima entrada na conta.
+- Só sincroniza com usuário autenticado (UUID + JWT do Supabase Auth); sem sessão, o app funciona só localmente.
+
+Limitação conhecida: se a mesma conta estudar em dois aparelhos offline ao mesmo tempo, as métricas somadas (minutos, blocos) da versão mais antiga se perdem; conquistas não.
 
 ## Validação
 
-Os testes de repositório usam uma implementação controlada de `ConteudoApi`, sem depender de um projeto Supabase real. Verificam conversão, retry, deduplicação, fallback e preservação do cache, além da persistência local de intervalos SRS.
+Os testes de repositório usam uma implementação controlada de `ConteudoApi`, sem depender de um projeto Supabase real. Verificam conversão, retry, deduplicação, fallback e preservação do cache, além da persistência local de intervalos SRS. `test/sincronizacao_progresso_test.dart` cobre o upsert, a conversão de linhas, a mescla, o reenvio após falha e o fluxo do progresso geral com uma tabela simulada.

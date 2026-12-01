@@ -68,6 +68,22 @@ class ProgressoController extends ChangeNotifier {
     if (_usuarioId != id) return;
     _progresso = carregado;
     notifyListeners();
+    await _sincronizarRemoto(id);
+  }
+
+  /// Mescla com a cópia do Supabase sem bloquear a tela: o progresso local
+  /// já está visível; a versão remota só entra se for mais recente.
+  Future<void> _sincronizarRemoto(String id) async {
+    final antes = _progresso.atualizadoEm;
+    final mesclado = await _repository.sincronizar(id, progresso);
+    if (mesclado == null || _usuarioId != id) return;
+    if (_progresso.atualizadoEm != antes) {
+      // O estudante concluiu algo durante a sincronização: a versão local
+      // é a mais nova e será enviada no próximo salvamento.
+      return;
+    }
+    _progresso = mesclado;
+    notifyListeners();
   }
 
   // ---------------------------------------------------------------------------
@@ -225,6 +241,7 @@ class ProgressoController extends ChangeNotifier {
   }
 
   void _salvar() {
+    _progresso.atualizadoEm = _agora();
     notifyListeners();
     final id = _usuarioId;
     if (id == null || id.isEmpty) return;
