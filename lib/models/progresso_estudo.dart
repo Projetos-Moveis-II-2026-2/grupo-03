@@ -41,6 +41,10 @@ class ProgressoEstudo {
   /// Identificadores das expressões culturais em inglês já aprendidas.
   List<String> expressoesAprendidas;
 
+  /// Momento da última alteração. Decide qual versão vence quando o
+  /// progresso do aparelho é mesclado com o do Supabase.
+  DateTime? atualizadoEm;
+
   ProgressoEstudo({
     this.ofensivaAtual = 0,
     this.maiorOfensiva = 0,
@@ -54,6 +58,7 @@ class ProgressoEstudo {
     Map<String, int>? errosPorCard,
     List<String>? conquistas,
     List<String>? expressoesAprendidas,
+    this.atualizadoEm,
   })  : errosPorCard = errosPorCard ?? {},
         conquistas = conquistas ?? [],
         expressoesAprendidas = expressoesAprendidas ?? [];
@@ -71,6 +76,7 @@ class ProgressoEstudo {
         'errosPorCard': errosPorCard,
         'conquistas': conquistas,
         'expressoesAprendidas': expressoesAprendidas,
+        'atualizadoEm': atualizadoEm?.toUtc().toIso8601String(),
       };
 
   factory ProgressoEstudo.fromJson(Map<String, dynamic> json) {
@@ -102,6 +108,7 @@ class ProgressoEstudo {
       expressoesAprendidas: expressoesRaw is List
           ? expressoesRaw.map((e) => e.toString()).toList()
           : null,
+      atualizadoEm: lerData(json['atualizadoEm'])?.toLocal(),
     );
   }
 }
